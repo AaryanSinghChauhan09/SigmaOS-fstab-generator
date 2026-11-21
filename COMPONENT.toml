@@ -1,5 +1,5 @@
 [component]
-name = "SigmaOS-arch-fstab-generator"
+name = "SigmaOS-fstab-generator"
 tier = 2
 stability = "beta"
 language = "rust"

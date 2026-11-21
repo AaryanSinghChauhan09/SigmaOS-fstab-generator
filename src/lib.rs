@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! SigmaOS-arch-fstab-generator: arch fstab generator component model.
+//! SigmaOS-fstab-generator: arch fstab generator component model.
 //!
 //! Real implementation: generators, events, validation, deterministic storage.
 //! Replaces the placeholder stub.

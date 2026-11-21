@@ -1,8 +1,8 @@
-// Integration test for SigmaOS-arch-fstab-generator
+// Integration test for SigmaOS-fstab-generator
 // Verifies the crate builds and links as a dependency.
 #![allow(unused_imports)]
 
-use arch_fstab_generator as _;
+use sigmaos_fstab_generator as _;
 
 #[test]
 fn crate_links_and_runs() {

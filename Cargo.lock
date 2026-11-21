@@ -3,5 +3,5 @@
 version = 4
 
 [[package]]
-name = "SigmaOS-arch-fstab-generator"
+name = "sigmaos-fstab-generator"
 version = "0.1.0"

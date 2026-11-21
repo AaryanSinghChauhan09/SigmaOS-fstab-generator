@@ -1,4 +1,4 @@
-# SigmaOS-arch-fstab-generator
+# SigmaOS-fstab-generator
 
 Fstab generator for SigmaOS inspired by Arch Linux
 
