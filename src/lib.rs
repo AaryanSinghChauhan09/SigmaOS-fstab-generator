@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! SigmaOS-fstab-generator: arch fstab generator component model.
 //!
 //! Real implementation: generators, events, validation, deterministic storage.

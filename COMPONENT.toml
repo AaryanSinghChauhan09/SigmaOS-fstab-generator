@@ -3,7 +3,7 @@ name = "SigmaOS-fstab-generator"
 tier = 2
 stability = "beta"
 language = "rust"
-description = "Fstab generator for SigmaOS inspired by Arch Linux"
+description = "Fstab generator for SigmaOS SigmaOS-native component"
 upstream = []
 
 [contract]

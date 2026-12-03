@@ -1,6 +1,6 @@
 # SigmaOS-fstab-generator
 
-Fstab generator for SigmaOS inspired by Arch Linux
+Fstab generator for SigmaOS SigmaOS-native component
 
 - **Category:** Utilities
 - **Engine:** fstab_generator
