@@ -14,7 +14,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use sigmaos_fstab_generator::{ArchFstabGenerator, Event, Generator};
+use sigmaos_fstab_generator::{
+    rewrite_fstab, ArchFstabGenerator, Event, Generator, PersistentNamer,
+};
 
 fn fail(msg: impl std::fmt::Display) -> ExitCode {
     eprintln!("sigmaos-fstab-generator: {msg}");
@@ -30,7 +32,8 @@ fn usage() -> ! {
          \x20 generator list\n\
          \x20 event add <id> <subject> [detail] [timestamp]\n\
          \x20 event list\n\
-         \x20 stats"
+         \x20 stats\n\
+         \x20 generate <fstab> [--root DIR] [--output FILE]   rewrite to UUID=/LABEL= etc."
     );
     std::process::exit(2);
 }
@@ -81,6 +84,10 @@ fn main() -> ExitCode {
         Ok(v) => v,
         Err(code) => return code,
     };
+    // generate rewrites fstab files; doesn't touch the store.
+    if rest.first().map(String::as_str) == Some("generate") {
+        return generate_cmd(&rest[1..]);
+    }
     let mut store = match ArchFstabGenerator::load_from(&path) {
         Ok(s) => s,
         Err(e) => return fail(format!("cannot load {}: {e}", path.display())),
@@ -161,4 +168,64 @@ fn main() -> ExitCode {
         }
     }
     ExitCode::SUCCESS
+}
+
+/// `generate <fstab> [--root DIR] [--output FILE]` — rewrite device
+/// paths to persistent UUID=/LABEL=/PARTUUID= names.
+fn generate_cmd(args: &[String]) -> ExitCode {
+    let mut positional = Vec::new();
+    let mut root = PathBuf::from("/");
+    let mut output = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--root" => {
+                i += 1;
+                match args.get(i) {
+                    Some(r) => root = PathBuf::from(r),
+                    None => return fail("--root requires a path"),
+                }
+            }
+            "--output" | "-o" => {
+                i += 1;
+                match args.get(i) {
+                    Some(o) => output = Some(PathBuf::from(o)),
+                    None => return fail("--output requires a path"),
+                }
+            }
+            a if a.starts_with('-') => return fail(format!("unknown option: {a}")),
+            a => positional.push(a.to_string()),
+        }
+        i += 1;
+    }
+    let Some(fstab) = positional.first() else {
+        eprintln!("usage: sigmaos-fstab-generator generate <fstab> [--root DIR] [--output FILE]");
+        return ExitCode::from(2);
+    };
+    let text = match std::fs::read_to_string(fstab) {
+        Ok(t) => t,
+        Err(e) => return fail(format!("cannot read {fstab}: {e}")),
+    };
+    let namer = match PersistentNamer::discover(&root) {
+        Ok(n) => n,
+        Err(e) => return fail(e.to_string()),
+    };
+    let (out, changed) = match rewrite_fstab(&text, &namer) {
+        Ok(v) => v,
+        Err(e) => return fail(e.to_string()),
+    };
+    match &output {
+        Some(path) => match std::fs::write(path, &out) {
+            Ok(()) => {
+                println!("rewrote {changed} entr(ies) -> {}", path.display());
+                ExitCode::SUCCESS
+            }
+            Err(e) => fail(format!("cannot write {}: {e}", path.display())),
+        },
+        None => {
+            print!("{out}");
+            eprintln!("# {changed} entr(ies) rewritten ({} mappings)", namer.len());
+            ExitCode::SUCCESS
+        }
+    }
 }

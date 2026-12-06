@@ -7,6 +7,9 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+pub mod persist;
+pub use persist::{rewrite_fstab, PersistError, PersistentNamer};
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Generator {
     pub id: String,
