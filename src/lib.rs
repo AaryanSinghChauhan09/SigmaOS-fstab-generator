@@ -1,243 +1,421 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! SigmaOS-fstab-generator: arch fstab generator component model.
+//! SigmaOS-fstab-generator: fstab parse/generate/validate backend.
 //!
-//! Real implementation: generators, events, validation, deterministic storage.
-//! Replaces the placeholder stub.
-
-use std::collections::BTreeMap;
-use std::fmt;
+//! Real implementation on top of `findmnt`/`blkid` output and the
+//! persistent-name discovery in `persist` (by-uuid/by-label/by-partuuid
+//! symlinks). Parses `/etc/fstab` entries (device, mountpoint, fstype,
+//! options, dump, passno), generates entries for currently-mounted
+//! real filesystems, and validates fsck pass ordering (root = 1,
+//! others = 2).
 
 pub mod persist;
 pub use persist::{rewrite_fstab, PersistError, PersistentNamer};
 
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// One fstab entry (6 fields, options comma-separated).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Generator {
-    pub id: String,
-    pub name: String,
-    pub kind: String,
-    pub detail: String,
+pub struct FstabEntry {
+    /// Device/source field (`UUID=…`, `/dev/…`, `LABEL=…`, `none`).
+    pub device: String,
+    /// Mount point.
+    pub mountpoint: String,
+    /// Filesystem type.
+    pub fstype: String,
+    /// Mount options (already comma-joined).
+    pub options: String,
+    /// fsck dump flag (0/1/2).
+    pub dump: u32,
+    /// fsck pass number (0/1/2).
+    pub passno: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Event {
-    pub id: String,
-    pub subject: String,
-    pub detail: String,
-    pub timestamp: u64,
+impl FstabEntry {
+    /// Render as a single fstab line.
+    pub fn render(&self) -> String {
+        format!(
+            "{} {} {} {} {} {}",
+            self.device, self.mountpoint, self.fstype, self.options, self.dump, self.passno
+        )
+    }
 }
 
 #[derive(Debug)]
-pub enum ArchFstabGeneratorError {
-    EmptyGeneratorName,
-    DuplicateGenerator(String),
-    EmptyEventSubject,
+pub enum FstabError {
     Io(std::io::Error),
-    CorruptLine(usize),
+    Parse { line: usize, text: String },
+    Backend { tool: &'static str, stderr: String },
+    InvalidPass { mountpoint: String, passno: u32 },
 }
 
-impl fmt::Display for ArchFstabGeneratorError {
+impl fmt::Display for FstabError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::EmptyGeneratorName => write!(f, "generator name must not be empty"),
-            Self::DuplicateGenerator(id) => write!(f, "duplicate generator {:?}", id),
-            Self::EmptyEventSubject => write!(f, "event subject must not be empty"),
             Self::Io(e) => write!(f, "io error: {e}"),
-            Self::CorruptLine(n) => write!(f, "corrupt store line {n}"),
-        }
-    }
-}
-
-impl std::error::Error for ArchFstabGeneratorError {}
-
-pub struct ArchFstabGenerator {
-    pub name: String,
-    generators: BTreeMap<String, Generator>,
-    events: BTreeMap<String, Event>,
-}
-
-impl ArchFstabGenerator {
-    pub fn new(name: impl Into<String>) -> Self {
-        Self {
-            name: name.into(),
-            generators: BTreeMap::new(),
-            events: BTreeMap::new(),
-        }
-    }
-
-    pub fn add_generator(&mut self, item: Generator) -> Result<(), ArchFstabGeneratorError> {
-        if item.name.trim().is_empty() {
-            return Err(ArchFstabGeneratorError::EmptyGeneratorName);
-        }
-        let id = item.id.clone();
-        if self.generators.contains_key(&id) {
-            return Err(ArchFstabGeneratorError::DuplicateGenerator(id.clone()));
-        }
-        self.generators.insert(id, item);
-        Ok(())
-    }
-
-    pub fn generator_count(&self) -> usize {
-        self.generators.len()
-    }
-
-    pub fn get_generator(&self, id: &str) -> Option<&Generator> {
-        self.generators.get(id)
-    }
-
-    pub fn add_event(&mut self, event: Event) -> Result<(), ArchFstabGeneratorError> {
-        if event.subject.trim().is_empty() {
-            return Err(ArchFstabGeneratorError::EmptyEventSubject);
-        }
-        self.events.insert(event.id.clone(), event);
-        Ok(())
-    }
-
-    pub fn event_count(&self) -> usize {
-        self.events.len()
-    }
-
-    pub fn get_event(&self, id: &str) -> Option<&Event> {
-        self.events.get(id)
-    }
-    /// Iterate all items in deterministic (id-sorted) order.
-    pub fn generators(&self) -> impl Iterator<Item = &Generator> {
-        self.generators.values()
-    }
-
-    /// Iterate all events in deterministic (id-sorted) order.
-    pub fn events(&self) -> impl Iterator<Item = &Event> {
-        self.events.values()
-    }
-
-    /// Persist items and events to `path` in a tab-separated text format.
-    /// Field tabs/newlines are flattened to spaces on write.
-    pub fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
-        let flat = |s: &str| s.replace(['\t', '\n', '\r'], " ");
-        let mut out = String::new();
-        for it in self.generators.values() {
-            out.push_str(&format!(
-                "M\t{}\t{}\t{}\t{}\n",
-                flat(&it.id),
-                flat(&it.name),
-                flat(&it.kind),
-                flat(&it.detail)
-            ));
-        }
-        for e in self.events.values() {
-            out.push_str(&format!(
-                "E\t{}\t{}\t{}\t{}\n",
-                flat(&e.id),
-                flat(&e.subject),
-                flat(&e.detail),
-                e.timestamp
-            ));
-        }
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(path, out)
-    }
-
-    /// Load items and events previously written by `save_to`.
-    /// Missing files yield an empty store; malformed lines are rejected.
-    pub fn load_from(path: &std::path::Path) -> Result<Self, ArchFstabGeneratorError> {
-        let mut store = Self::new("default");
-        let text = match std::fs::read_to_string(path) {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(store),
-            Err(e) => return Err(ArchFstabGeneratorError::Io(e)),
-        };
-        for (lineno, line) in text.lines().enumerate() {
-            let bad = || ArchFstabGeneratorError::CorruptLine(lineno + 1);
-            let fields: Vec<&str> = line.split('\t').collect();
-            match fields.as_slice() {
-                ["M", id, name, kind, detail] => {
-                    store
-                        .add_generator(Generator {
-                            id: (*id).into(),
-                            name: (*name).into(),
-                            kind: (*kind).into(),
-                            detail: (*detail).into(),
-                        })
-                        .map_err(|_| bad())?;
-                }
-                ["E", id, subject, detail, ts] => {
-                    let timestamp = ts.parse::<u64>().map_err(|_| bad())?;
-                    store
-                        .add_event(Event {
-                            id: (*id).into(),
-                            subject: (*subject).into(),
-                            detail: (*detail).into(),
-                            timestamp,
-                        })
-                        .map_err(|_| bad())?;
-                }
-                _ => return Err(bad()),
+            Self::Parse { line, text } => {
+                write!(f, "fstab line {line}: expected 6 fields, got {text:?}")
+            }
+            Self::Backend { tool, stderr } => write!(f, "{tool}: {}", stderr.trim()),
+            Self::InvalidPass { mountpoint, passno } => {
+                write!(f, "{mountpoint}: invalid fsck pass {passno}")
             }
         }
-        Ok(store)
     }
+}
+
+impl std::error::Error for FstabError {}
+
+impl From<std::io::Error> for FstabError {
+    fn from(e: std::io::Error) -> Self {
+        Self::Io(e)
+    }
+}
+
+impl From<PersistError> for FstabError {
+    fn from(e: PersistError) -> Self {
+        match e {
+            PersistError::Io(io) => Self::Io(io),
+            PersistError::BadFstabLine { line, text } => Self::Parse { line, text },
+        }
+    }
+}
+
+/// Filesystems that should never get an fstab entry.
+const SKIP_FSTYPES: &[&str] = &[
+    "autofs",
+    "binfmt_misc",
+    "bpf",
+    "cgroup",
+    "cgroup2",
+    "configfs",
+    "debugfs",
+    "devpts",
+    "devtmpfs",
+    "efivarfs",
+    "fusectl",
+    "hugetlbfs",
+    "mqueue",
+    "nsfs",
+    "overlay",
+    "proc",
+    "pstore",
+    "ramfs",
+    "rpc_pipefs",
+    "securityfs",
+    "selinuxfs",
+    "sysfs",
+    "tracefs",
+    "tmpfs",
+];
+
+/// Filesystems that are mounts but not block-backed (no fstab entry).
+const SKIP_SOURCES: &[&str] = &[
+    "udev", "tmpfs", "proc", "sysfs", "cgroup2", "devpts", "none",
+];
+
+/// Parse fstab text into entries, skipping comments/blank lines.
+/// Lines with <6 fields are an error.
+pub fn parse_fstab(text: &str) -> Result<Vec<FstabEntry>, FstabError> {
+    let mut out = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        let t = line.trim();
+        if t.is_empty() || t.starts_with('#') {
+            continue;
+        }
+        let fields: Vec<&str> = t.split_whitespace().collect();
+        if fields.len() < 6 {
+            return Err(FstabError::Parse {
+                line: i + 1,
+                text: line.to_string(),
+            });
+        }
+        out.push(FstabEntry {
+            device: fields[0].to_string(),
+            mountpoint: fields[1].to_string(),
+            fstype: fields[2].to_string(),
+            options: fields[3].to_string(),
+            dump: fields[4].parse().unwrap_or(0),
+            passno: fields[5].parse().unwrap_or(0),
+        });
+    }
+    Ok(out)
+}
+
+/// Render entries to fstab text (one per line).
+pub fn render_fstab(entries: &[FstabEntry]) -> String {
+    let mut s = String::new();
+    for e in entries {
+        s.push_str(&e.render());
+        s.push('\n');
+    }
+    s
+}
+
+/// Read and parse an fstab file (missing file → empty list).
+pub fn read_fstab(path: &Path) -> Result<Vec<FstabEntry>, FstabError> {
+    match std::fs::read_to_string(path) {
+        Ok(t) => parse_fstab(&t),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Validate fsck ordering: exactly one root entry may have pass 1;
+/// pass numbers must be 0–2; btrfs/ZFS may use 0.
+pub fn validate(entries: &[FstabEntry]) -> Result<(), FstabError> {
+    let mut root_pass1 = 0usize;
+    for e in entries {
+        if e.passno > 2 {
+            return Err(FstabError::InvalidPass {
+                mountpoint: e.mountpoint.clone(),
+                passno: e.passno,
+            });
+        }
+        if e.mountpoint == "/" && e.passno == 1 {
+            root_pass1 += 1;
+        }
+    }
+    if root_pass1 > 1 {
+        return Err(FstabError::InvalidPass {
+            mountpoint: "/".into(),
+            passno: 1,
+        });
+    }
+    Ok(())
+}
+
+/// fstab generator backend — wraps `findmnt`, `blkid`-style device
+/// discovery via [`PersistentNamer`], and file I/O.
+pub struct FstabGenerator {
+    fstab_path: PathBuf,
+    findmnt_bin: PathBuf,
+    blkid_bin: PathBuf,
+}
+
+impl FstabGenerator {
+    pub fn new() -> Self {
+        Self {
+            fstab_path: std::env::var_os("SIGMAOS_FSTAB")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("/etc/fstab")),
+            findmnt_bin: std::env::var_os("SIGMAOS_FINDMNT")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("findmnt")),
+            blkid_bin: std::env::var_os("SIGMAOS_BLKID")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("blkid")),
+        }
+    }
+
+    pub fn fstab_path(&self) -> &Path {
+        &self.fstab_path
+    }
+
+    /// Read + parse the configured fstab.
+    pub fn entries(&self) -> Result<Vec<FstabEntry>, FstabError> {
+        read_fstab(&self.fstab_path)
+    }
+
+    /// `findmnt -bno SOURCE,TARGET,FSTYPE,OPTIONS` — real mounted
+    /// block-backed filesystems, one TSV line each.
+    pub fn mounted_filesystems(&self) -> Result<Vec<MountedFs>, FstabError> {
+        let out = Command::new(&self.findmnt_bin)
+            .args(["-bno", "SOURCE,TARGET,FSTYPE,OPTIONS"])
+            .output()
+            .map_err(|_| FstabError::Backend {
+                tool: "findmnt",
+                stderr: "not found".into(),
+            })?;
+        if !out.status.success() {
+            return Err(FstabError::Backend {
+                tool: "findmnt",
+                stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+            });
+        }
+        let mut out_v = Vec::new();
+        for line in String::from_utf8_lossy(&out.stdout).lines() {
+            let f: Vec<&str> = line.split('\t').collect();
+            if f.len() < 4 {
+                continue;
+            }
+            let source = f[0];
+            let fstype = f[2];
+            if SKIP_SOURCES.contains(&source) || SKIP_FSTYPES.contains(&fstype) {
+                continue;
+            }
+            if !source.starts_with("/dev/") && !source.contains(':') {
+                continue; // pseudo source
+            }
+            out_v.push(MountedFs {
+                source: source.to_string(),
+                target: f[1].to_string(),
+                fstype: fstype.to_string(),
+                options: f[3].to_string(),
+            });
+        }
+        Ok(out_v)
+    }
+
+    /// `blkid` probe of a device node — returns (TYPE=…, UUID=…) pairs.
+    pub fn probe_device(&self, device: &Path) -> Result<Vec<(String, String)>, FstabError> {
+        let out = Command::new(&self.blkid_bin)
+            .arg("-p")
+            .arg("-o")
+            .arg("export")
+            .arg(device)
+            .output()
+            .map_err(|_| FstabError::Backend {
+                tool: "blkid",
+                stderr: "not found".into(),
+            })?;
+        if !out.status.success() {
+            return Err(FstabError::Backend {
+                tool: "blkid",
+                stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+            });
+        }
+        let mut pairs = Vec::new();
+        for line in String::from_utf8_lossy(&out.stdout).lines() {
+            if let Some((k, v)) = line.split_once('=') {
+                pairs.push((k.to_string(), v.trim_matches('"').to_string()));
+            }
+        }
+        Ok(pairs)
+    }
+
+    /// Generate fstab entries for all real mounted filesystems,
+    /// resolving device paths to persistent `UUID=`/`LABEL=` sources
+    /// via [`PersistentNamer::discover`] under `root`.
+    pub fn generate(&self, root: &Path) -> Result<Vec<FstabEntry>, FstabError> {
+        let namer = PersistentNamer::discover(root)?;
+        let mut entries = Vec::new();
+        for m in self.mounted_filesystems()? {
+            let device = namer
+                .name_for(&m.source)
+                .map(str::to_string)
+                .unwrap_or_else(|| m.source.clone());
+            let passno = if m.target == "/" { 1 } else { 2 };
+            let dump = if m.fstype == "btrfs" || m.fstype == "zfs" {
+                0
+            } else {
+                1
+            };
+            entries.push(FstabEntry {
+                device,
+                mountpoint: m.target,
+                fstype: m.fstype,
+                options: m.options,
+                dump,
+                passno,
+            });
+        }
+        validate(&entries)?;
+        Ok(entries)
+    }
+
+    /// Write generated entries to the fstab path (creates parent).
+    pub fn write(&self, entries: &[FstabEntry]) -> Result<(), FstabError> {
+        if let Some(p) = self.fstab_path.parent() {
+            std::fs::create_dir_all(p)?;
+        }
+        std::fs::write(&self.fstab_path, render_fstab(entries))?;
+        Ok(())
+    }
+}
+
+impl Default for FstabGenerator {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// One row from `findmnt -bno SOURCE,TARGET,FSTYPE,OPTIONS`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MountedFs {
+    pub source: String,
+    pub target: String,
+    pub fstype: String,
+    pub options: String,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn sample_generator(id: &str, name: &str) -> Generator {
-        Generator {
-            id: id.into(),
-            name: name.into(),
-            kind: "default".into(),
-            detail: String::new(),
+    #[test]
+    fn test_parse_roundtrip() {
+        let text = "# comment\nUUID=abcd / ext4 defaults 0 1\nproc /proc proc defaults 0 0\n";
+        let es = parse_fstab(text).unwrap();
+        assert_eq!(es.len(), 2);
+        assert_eq!(es[0].device, "UUID=abcd");
+        assert_eq!(es[0].passno, 1);
+        assert_eq!(
+            render_fstab(&es),
+            "UUID=abcd / ext4 defaults 0 1\nproc /proc proc defaults 0 0\n"
+        );
+    }
+
+    #[test]
+    fn test_parse_bad_line() {
+        let err = parse_fstab("/dev/sda1 / ext4\n").unwrap_err();
+        assert!(matches!(err, FstabError::Parse { line: 1, .. }));
+    }
+
+    #[test]
+    fn test_validate_pass_ordering() {
+        let es = vec![
+            FstabEntry {
+                device: "UUID=a".into(),
+                mountpoint: "/".into(),
+                fstype: "ext4".into(),
+                options: "defaults".into(),
+                dump: 1,
+                passno: 1,
+            },
+            FstabEntry {
+                device: "UUID=b".into(),
+                mountpoint: "/home".into(),
+                fstype: "xfs".into(),
+                options: "defaults".into(),
+                dump: 1,
+                passno: 2,
+            },
+        ];
+        assert!(validate(&es).is_ok());
+        let bad = vec![FstabEntry {
+            passno: 3,
+            ..es[0].clone()
+        }];
+        assert!(validate(&bad).is_err());
+    }
+
+    #[test]
+    fn test_generate_with_stub_findmnt() {
+        // Stub findmnt emitting one real mount + one pseudo fs.
+        let dir = std::env::temp_dir().join(format!("fstab-gen2-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let stub = dir.join("findmnt");
+        std::fs::write(
+            &stub,
+            "#!/bin/sh\nprintf '/dev/sda1\\t/\\text4\\trw,relatime\\nproc\\t/proc\\tproc\\trw\\n'\n",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-    }
-
-    #[test]
-    fn test_create() {
-        let m = ArchFstabGenerator::new("ArchFstabGenerator");
-        assert_eq!(m.name, "ArchFstabGenerator");
-        assert_eq!(m.generator_count(), 0);
-        assert_eq!(m.event_count(), 0);
-    }
-
-    #[test]
-    fn test_add_generator() {
-        let mut m = ArchFstabGenerator::new("ArchFstabGenerator");
-        m.add_generator(sample_generator("a1", "Alpha")).unwrap();
-        assert_eq!(m.generator_count(), 1);
-        assert!(m.get_generator("a1").is_some());
-    }
-
-    #[test]
-    fn test_empty_name_rejected() {
-        let mut m = ArchFstabGenerator::new("ArchFstabGenerator");
-        assert!(m.add_generator(sample_generator("x", "   ")).is_err());
-    }
-
-    #[test]
-    fn test_duplicate_rejected() {
-        let mut m = ArchFstabGenerator::new("ArchFstabGenerator");
-        m.add_generator(sample_generator("x", "One")).unwrap();
-        assert!(m.add_generator(sample_generator("x", "Two")).is_err());
-    }
-
-    #[test]
-    fn test_event_validation() {
-        let mut m = ArchFstabGenerator::new("ArchFstabGenerator");
-        let bad = Event {
-            id: "e1".into(),
-            subject: "".into(),
-            detail: String::new(),
-            timestamp: 0,
+        let gen = FstabGenerator {
+            fstab_path: dir.join("fstab"),
+            findmnt_bin: stub,
+            blkid_bin: PathBuf::from("/bin/true"),
         };
-        assert!(m.add_event(bad).is_err());
-        let good = Event {
-            id: "e1".into(),
-            subject: "boot".into(),
-            detail: String::new(),
-            timestamp: 1,
-        };
-        m.add_event(good).unwrap();
-        assert_eq!(m.event_count(), 1);
+        let es = gen.generate(&dir).unwrap();
+        assert_eq!(es.len(), 1);
+        assert_eq!(es[0].mountpoint, "/");
+        assert_eq!(es[0].passno, 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
