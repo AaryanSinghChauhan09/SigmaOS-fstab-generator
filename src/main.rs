@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! SigmaOS-fstab-generator — fstab tool.
 //!
 //! Commands:
