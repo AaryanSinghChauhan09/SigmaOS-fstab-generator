@@ -25,17 +25,22 @@ fn fail(msg: impl std::fmt::Display) -> ExitCode {
     ExitCode::FAILURE
 }
 
-fn usage() -> ! {
-    eprintln!(
-        "usage: sigmaos-fstab-generator <command>\n\
+const USAGE: &str = "usage: sigmaos-fstab-generator <command>\n\
          \n\
          commands:\n\
          \x20 show [FILE]\n\
          \x20 validate [FILE]\n\
          \x20 generate [--root DIR] [--output FILE]\n\
-         \x20 rewrite [FILE] [--root DIR] [--output FILE]"
-    );
+         \x20 rewrite [FILE] [--root DIR] [--output FILE]";
+
+fn usage() -> ! {
+    eprintln!("{USAGE}");
     std::process::exit(2);
+}
+
+fn help() -> ! {
+    println!("{USAGE}");
+    std::process::exit(0);
 }
 
 fn fst_path(args: &[String], idx: usize) -> PathBuf {
@@ -54,7 +59,7 @@ fn opt_value(args: &[String], flag: &str) -> Option<String> {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() || args[0] == "-h" || args[0] == "--help" {
-        usage();
+        help();
     }
     let gen = FstabGenerator::new();
     match args[0].as_str() {
