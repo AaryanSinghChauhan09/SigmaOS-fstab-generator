@@ -1,6 +1,6 @@
 ---
 name: sigmaos-fstab-generator-maintenance
-description: Maintain SigmaOS-fstab-generator (system): Fstab generator for SigmaOS SigmaOS-native component
+description: "Maintain SigmaOS-fstab-generator (system): Fstab generator for SigmaOS SigmaOS-native component"
 ---
 
 # SigmaOS-fstab-generator Maintenance & Parity Skill
