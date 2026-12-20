@@ -1,6 +1,6 @@
 # SigmaOS-fstab-generator
 
-Fstab generator for SigmaOS SigmaOS-native component
+SigmaOS-fstab-generator — fstab tool.
 
 ## Overview
 
