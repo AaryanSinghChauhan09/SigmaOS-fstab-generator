@@ -4,7 +4,7 @@ SigmaOS-fstab-generator — fstab tool.
 
 ## Overview
 
-`SigmaOS-fstab-generator` is a SigmaOS component repository. It follows the fleet-wide
+`SigmaOS-fstab-generator` — SigmaOS-fstab-generator — fstab tool. It follows the fleet-wide
 engineering principles: single responsibility, fail-fast errors, secure
 defaults, AAA-tested code, and SigmaOS identity only.
 
