@@ -7,7 +7,7 @@ description = "SigmaOS-fstab-generator — fstab tool"
 upstream = []
 
 [contract]
-provides = ["component"]
+provides = ["sigmaos-fstab-generator"]
 depends_on = ["SigmaOS-system"]
 
 [maturity]
