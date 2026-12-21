@@ -4,7 +4,7 @@
 
 ## 1. Current Working Status
 
-- **Description:** Fstab generator for SigmaOS SigmaOS-native component
+- **Description:** SigmaOS-fstab-generator — fstab tool
 - **Working State:** **Implemented & Tested**
 - **Component Metadata:** Name `SigmaOS-fstab-generator` · Version `0.1.0` · Kind `fstab_generator` · Category `Utilities`
 - **Declared Maturity:** `Implemented` | **Active Registry (`COMPONENTS-ACTIVE.toml`):** No
