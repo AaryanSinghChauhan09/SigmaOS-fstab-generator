@@ -1,10 +1,10 @@
 # SigmaOS-fstab-generator Component Wiki
 
-Fstab generator for SigmaOS SigmaOS-native component
+SigmaOS-fstab-generator — fstab tool
 
 ## Component contract
 
-- **Provides:** component
+- **Provides:** `sigmaos-fstab-generator`
 - **Depends on:** SigmaOS-system
 - **Maturity:** Implemented
 - **Language:** rust
