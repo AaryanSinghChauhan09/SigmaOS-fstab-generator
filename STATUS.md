@@ -4,7 +4,7 @@
 
 ## 1. Current Working Status
 
-- **Description:** SigmaOS-fstab-generator — fstab tool
+- **Description:** fstab(5)-compatible filesystem table generator and validator
 - **Working State:** **Implemented & Tested**
 - **Component Metadata:** Name `SigmaOS-fstab-generator` · Version `0.1.0` · Kind `fstab_generator` · Category `Utilities`
 - **Declared Maturity:** `Implemented` | **Active Registry (`COMPONENTS-ACTIVE.toml`):** No

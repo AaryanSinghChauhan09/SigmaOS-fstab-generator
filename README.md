@@ -1,6 +1,6 @@
 # SigmaOS-fstab-generator
 
-- **Description:** SigmaOS-fstab-generator — fstab tool
+- **Description:** fstab(5)-compatible filesystem table generator and validator
 - **Language:** rust · **Maturity:** Implemented
 - **Implementation:** Rust crate — 3 source file(s), ~856 non-empty LOC
 - **Tests:** `tests/` present

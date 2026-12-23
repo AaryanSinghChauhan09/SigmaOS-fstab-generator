@@ -1,6 +1,6 @@
 # SigmaOS-fstab-generator Component Wiki
 
-SigmaOS-fstab-generator — fstab tool
+fstab(5)-compatible filesystem table generator and validator
 
 ## Component contract
 

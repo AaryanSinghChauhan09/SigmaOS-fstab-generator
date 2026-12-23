@@ -3,7 +3,7 @@ name = "SigmaOS-fstab-generator"
 tier = 2
 stability = "beta"
 language = "rust"
-description = "SigmaOS-fstab-generator — fstab tool"
+description = "fstab(5)-compatible filesystem table generator and validator"
 license = "GPL-3.0-or-later"
 upstream = []
 

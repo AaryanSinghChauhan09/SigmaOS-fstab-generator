@@ -1,10 +1,10 @@
 # SigmaOS-fstab-generator
 
-SigmaOS-fstab-generator — fstab tool.
+fstab(5)-compatible filesystem table generator and validator.
 
 ## Overview
 
-`SigmaOS-fstab-generator` — SigmaOS-fstab-generator — fstab tool. It follows the fleet-wide
+`SigmaOS-fstab-generator` — fstab(5)-compatible filesystem table generator and validator. It follows the fleet-wide
 engineering principles: single responsibility, fail-fast errors, secure
 defaults, AAA-tested code, and SigmaOS identity only.
 
